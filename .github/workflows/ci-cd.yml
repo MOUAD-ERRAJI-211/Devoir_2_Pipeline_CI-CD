@@ -166,5 +166,11 @@ jobs:
           "### Deploiement`n``$env:API_IMAGE`` repond sur http://localhost:8090/" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
 
       - name: Nettoyer les anciennes images
-        if: always()
-        run: docker image prune -f
+        if: success()
+        run: |
+          # garde uniquement l'image deployee : les versions precedentes restent dans ghcr.io
+          $repo = $env:API_IMAGE.Split(':')[0]
+          docker image ls $repo --format "{{.Repository}}:{{.Tag}}" |
+            Where-Object { $_ -ne $env:API_IMAGE } |
+            ForEach-Object { docker image rm $_ }
+          docker image prune -f
