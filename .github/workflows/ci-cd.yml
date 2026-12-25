@@ -1,4 +1,4 @@
-﻿name: CI/CD
+name: CI/CD
 
 # Le pipeline se declenche automatiquement a chaque push sur la branche principale
 on:

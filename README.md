@@ -1,4 +1,4 @@
-﻿# Devoir 2 - Pipeline CI/CD du registre de modèles ML
+# Devoir 2 - Pipeline CI/CD du registre de modèles ML
 
 Pipeline GitHub Actions qui construit, empaquette et déploie automatiquement l'API REST du Devoir 1 (Java 17 / Spring Boot) à chaque push sur `main`.
 

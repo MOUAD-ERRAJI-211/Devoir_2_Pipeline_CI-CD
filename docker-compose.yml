@@ -1,4 +1,4 @@
-﻿# Deploiement de l'API et de sa base PostgreSQL.
+# Deploiement de l'API et de sa base PostgreSQL.
 # Utilise par le job "deploy" du pipeline (runner auto-heberge) :
 #   API_IMAGE         image publiee dans ghcr.io, taguee avec le commit d'origine
 #   POSTGRES_PASSWORD secret GitHub (jamais ecrit dans le depot)
