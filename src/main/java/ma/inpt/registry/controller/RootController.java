@@ -20,7 +20,7 @@ public class RootController {
     @GetMapping("/")
     public Map<String, String> root() {
         Map<String, String> body = new LinkedHashMap<>();
-        body.put("message", "ML Model Registry API");
+        body.put("message", "ML Model Registry API v2");
         body.put("version", version);
         body.put("docs", "/docs");
         return body;
