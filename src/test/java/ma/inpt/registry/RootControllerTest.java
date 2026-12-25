@@ -15,7 +15,7 @@ class RootControllerTest extends ApiTestSupport {
     void rootGivesMessageVersionAndDocs() throws Exception {
         Res r = get("/");
         assertThat(r.status()).isEqualTo(200);
-        assertThat((String) r.json("$.message")).isEqualTo("ML Model Registry API v2");
+        assertThat((String) r.json("$.message")).isEqualTo("ML Model Registry API v3");
         assertThat((String) r.json("$.version")).isEqualTo("test-sha");
         assertThat((String) r.json("$.docs")).isEqualTo("/docs");
     }
