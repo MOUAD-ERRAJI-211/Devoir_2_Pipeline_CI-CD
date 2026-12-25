@@ -1,0 +1,37 @@
+﻿# Deploiement de l'API et de sa base PostgreSQL.
+# Utilise par le job "deploy" du pipeline (runner auto-heberge) :
+#   API_IMAGE         image publiee dans ghcr.io, taguee avec le commit d'origine
+#   POSTGRES_PASSWORD secret GitHub (jamais ecrit dans le depot)
+name: mlregistry
+
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: registry
+      POSTGRES_USER: registry
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?la variable POSTGRES_PASSWORD est obligatoire}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U registry -d registry"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  api:
+    image: ${API_IMAGE:-ghcr.io/mouad-erraji-211/devoir_2_pipeline_ci-cd:latest}
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DB_URL: jdbc:postgresql://db:5432/registry
+      DB_USER: registry
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?la variable POSTGRES_PASSWORD est obligatoire}
+    ports:
+      - "8090:8080"
+    restart: unless-stopped
+
+volumes:
+  db-data:

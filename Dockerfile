@@ -1,32 +1,33 @@
-# Image de l'API "registre de modeles ML" (Devoir 1)
-FROM python:3.13-slim
+# Image de l'API "registre de modeles ML" (Spring Boot, Java 17)
+# Construction en deux etapes : un JDK + Maven pour compiler, puis un simple JRE pour executer.
 
-# Pas de .pyc, logs envoyes directement sur stdout (visibles avec docker logs)
-ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1 \
-    PIP_NO_CACHE_DIR=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1 \
-    # La base SQLite est placee dans /data pour pouvoir la monter en volume
-    DATABASE_URL=sqlite:////data/registry.db
+# ---------- 1. Build : compile le projet et produit le jar ----------
+FROM maven:3.9-eclipse-temurin-17 AS build
+WORKDIR /build
+# Les dependances d'abord : cette couche reste en cache tant que pom.xml ne change pas
+COPY pom.xml .
+RUN mvn -B -q dependency:go-offline
+COPY src ./src
+# Les tests ont deja ete executes par le job "build" du pipeline
+RUN mvn -B -q -DskipTests package
+
+# ---------- 2. Execution : image legere avec seulement le JRE et le jar ----------
+FROM eclipse-temurin:17-jre
+# Commit d'origine, passe par le pipeline (--build-arg GIT_SHA=...) et affiche sur GET /
+ARG GIT_SHA=dev
+ENV APP_VERSION=${GIT_SHA} \
+    SPRING_PROFILES_ACTIVE=prod \
+    JAVA_OPTS="-XX:MaxRAMPercentage=75"
+LABEL org.opencontainers.image.revision=${GIT_SHA}
 
 WORKDIR /app
-
-# Les dependances d'abord : cette couche reste en cache tant que requirements.txt ne change pas
-COPY requirements.txt .
-RUN pip install -r requirements.txt
-
-COPY app ./app
-COPY seed.py .
-
-# Utilisateur non-root proprietaire du dossier de la base
-RUN useradd --create-home --uid 1000 appuser \
-    && mkdir -p /data && chown appuser:appuser /data
+# Utilisateur non-root
+RUN useradd --system --uid 1001 --create-home appuser
+COPY --from=build /build/target/ml-model-registry-*.jar app.jar
 USER appuser
-VOLUME ["/data"]
 
-EXPOSE 8000
+EXPOSE 8080
+HEALTHCHECK --interval=15s --timeout=5s --start-period=40s --retries=5 \
+    CMD bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080' || exit 1
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/')" || exit 1
-
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -jar /app/app.jar"]

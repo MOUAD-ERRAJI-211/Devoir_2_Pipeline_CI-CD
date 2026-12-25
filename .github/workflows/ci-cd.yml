@@ -1,21 +1,25 @@
-name: CI/CD
+﻿name: CI/CD
 
-# Le pipeline se declenche a chaque push sur la branche principale
+# Le pipeline se declenche automatiquement a chaque push sur la branche principale
 on:
   push:
     branches: [main]
   workflow_dispatch:
 
+# Un seul deploiement a la fois : un nouveau push attend la fin du precedent
+concurrency:
+  group: ci-cd-main
+  cancel-in-progress: false
+
 env:
   REGISTRY: ghcr.io
-  # ghcr.io/<owner>/<repo> (mis en minuscules par docker/metadata-action)
-  IMAGE_NAME: ${{ github.repository }}
+  IMAGE_NAME: ${{ github.repository }}   # ghcr.io/<owner>/<repo>, mis en minuscules plus bas
 
 jobs:
   # ---------------------------------------------------------------
-  # 1. BUILD : installation des dependances + verification + tests
-  #    Si une etape echoue, le job echoue et les jobs suivants
-  #    (qui dependent de lui via "needs") ne sont pas executes.
+  # 1. BUILD : installe les dependances, compile et teste l'application.
+  #    Si une etape echoue (compilation ou test), le job echoue et les
+  #    jobs suivants (needs: build) ne sont pas executes.
   # ---------------------------------------------------------------
   build:
     name: Build
@@ -24,33 +28,31 @@ jobs:
       - name: Recuperer le code
         uses: actions/checkout@v4
 
-      - name: Installer Python 3.13
-        uses: actions/setup-python@v5
+      - name: Installer Java 17 (Temurin) avec cache Maven
+        uses: actions/setup-java@v4
         with:
-          python-version: "3.13"
-          cache: pip
+          distribution: temurin
+          java-version: "17"
+          cache: maven
 
-      - name: Installer les dependances
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
+      - name: Compiler, tester et construire le jar
+        run: ./mvnw -B verify
 
-      - name: Verifier que le code compile
-        run: python -m compileall -q app seed.py
-
-      - name: Verifier que l'application demarre (import)
-        run: python -c "from app.main import app; print(app.title)"
-        env:
-          DATABASE_URL: "sqlite:///:memory:"
-
-      - name: Lancer les tests
-        run: python -m pytest -q
+      - name: Conserver le jar et les rapports de tests
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-output
+          path: |
+            target/*.jar
+            target/surefire-reports/
+          retention-days: 7
 
   # ---------------------------------------------------------------
-  # 2. PACKAGING : construction de l'image Docker et publication
-  #    sur GitHub Container Registry (ghcr.io).
-  #    Authentification avec le GITHUB_TOKEN fourni automatiquement
-  #    par GitHub Actions : aucun mot de passe dans le depot.
+  # 2. PACKAGING : construit l'image Docker et la publie sur
+  #    GitHub Container Registry (ghcr.io).
+  #    Authentification avec le GITHUB_TOKEN fourni par GitHub Actions :
+  #    aucun mot de passe dans le depot.
   # ---------------------------------------------------------------
   package:
     name: Packaging
@@ -75,7 +77,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # Tags : sha-<7 caracteres du commit>, sha complet du commit, latest
+      # Tags : sha-<7 premiers caracteres du commit>, sha complet, latest
       - name: Calculer les tags et labels de l'image
         id: meta
         uses: docker/metadata-action@v5
@@ -93,6 +95,7 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          build-args: GIT_SHA=${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -105,7 +108,64 @@ jobs:
           echo "\`${IMAGE}\`" >> "$GITHUB_STEP_SUMMARY"
 
   # ---------------------------------------------------------------
-  # 3. DEPLOIEMENT : PARTIE 2 (a faire par le binome, voir README)
-  #    Le job doit dependre de "package" (needs: package) et
-  #    deployer l'image donnee par la sortie needs.package.outputs.image.
+  # 3. DEPLOIEMENT : sur un runner auto-heberge (le PC du binome, avec
+  #    Docker Desktop). L'image publiee a l'etape 2 est recuperee depuis
+  #    ghcr.io et lancee avec sa base PostgreSQL par Docker Compose.
+  #    Le mot de passe de la base vient du secret POSTGRES_PASSWORD.
   # ---------------------------------------------------------------
+  deploy:
+    name: Deploiement
+    needs: package
+    runs-on: [self-hosted, windows, docker]
+    permissions:
+      contents: read
+      packages: read
+    env:
+      API_IMAGE: ${{ needs.package.outputs.image }}
+      POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - name: Recuperer le fichier docker-compose.yml
+        uses: actions/checkout@v4
+
+      - name: Connexion a GitHub Container Registry
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $env:GHCR_TOKEN | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Telecharger l'image publiee
+        run: |
+          Write-Host "Image a deployer : $env:API_IMAGE"
+          docker compose pull api
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Lancer l'API et PostgreSQL (Docker Compose)
+        run: |
+          docker compose up -d --remove-orphans --wait --wait-timeout 180
+          if ($LASTEXITCODE -ne 0) { docker compose logs api; exit 1 }
+          docker compose ps
+
+      - name: Verifier que l'API deployee repond
+        run: |
+          $ok = $false
+          for ($i = 0; $i -lt 30; $i++) {
+            try {
+              $r = Invoke-RestMethod -Uri "http://localhost:8090/" -TimeoutSec 5
+              Write-Host ($r | ConvertTo-Json -Compress)
+              if ($r.version -eq "${{ github.sha }}") { $ok = $true; break }
+            } catch { }
+            Start-Sleep -Seconds 3
+          }
+          if (-not $ok) { Write-Error "L'API ne repond pas avec la version ${{ github.sha }}"; exit 1 }
+          Write-Host "API deployee : commit ${{ github.sha }}"
+          "### Deploiement`n``$env:API_IMAGE`` repond sur http://localhost:8090/" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+
+      - name: Nettoyer les anciennes images
+        if: always()
+        run: |
+          docker logout ghcr.io
+          docker image prune -f

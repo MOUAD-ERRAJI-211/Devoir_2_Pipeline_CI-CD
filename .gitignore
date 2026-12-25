@@ -1,24 +1,11 @@
-.venv/
-venv/
-__pycache__/
-*.pyc
-.pytest_cache/
-*.db
-*.sqlite
-*.sqlite3
-*.sqlite-*
-*.tmp
-*.temp
-*.swp
+target/
+*.iml
+.idea/
+.vscode/
 *.log
 .env
 .env.*
 !.env.example
-.idea/
-.vscode/
-# LaTeX
-report/*.aux
-report/*.log
-report/*.out
-report/*.toc
-report/*.pdf
+.mvn/wrapper/maven-wrapper.jar
+# ancien rapport (version Python/FastAPI), conserve en local
+report/
